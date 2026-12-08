@@ -1,170 +1,56 @@
 # Kuma Zabbix Bridge
-This software bridges Kuma to Zabbix
 
-<img width="1019" height="348" alt="image" src="https://github.com/user-attachments/assets/4722e98f-a2a5-4637-811b-287f09970fbc" />
+The bridge discovers Zabbix triggers and exposes live HTTP checks for Uptime Kuma. The local reconciliation commands synchronize monitor inventory, manage a single dedicated status page, and refresh the landing directory. The application is under [root/opt/app](root/opt/app). See the [operations runbook](OPERATIONS.md) for migration, verification, backup, and rollback.
 
-# Python Flask App
-- https://github.com/Hacking-Lab/kuma-zabbix-bridge/blob/main/build/root/opt/app/app.py
+## Local setup
 
-# Build
-- edit config.ini in `./build/config/config.ini`
-  - zabbix url and API key
-  - kuma-zabbix-bridge API key
-  - kuma username and password
-- run `docker compose up -d --build`
+Copy the example when the deployment has no configuration. Existing installations should merge the new fields into their existing configuration.
 
-# Example Setup
-- Traefik + Kuma + Kuma-Zabbix-Bridge
-  - zabbix url and API key
-  - kuma-zabbix-bridge API key
-  - kuma username and password
-  - MariaDB username and password
-- edit config.ini in `kuma-zabbix-bridge-setup-with-kuma-and-traefik/config`
-- run `docker compose up -d`
-- setup KUMA with username/password from config.ini
-
-
-# Testing Kuma-Zabbix-Bridge
-- assuming bridge has the IP 172.18.0.4 assigned
-
-<img width="1264" height="823" alt="image" src="https://github.com/user-attachments/assets/9bc8fc3a-7f47-4e5d-8120-403c41eac279" />
-
-
-## Simple
-```bash
-curl -s http://172.18.0.4:8080/health | jq
-curl -s http://172.18.0.4:8080/services | jq
-curl -s http://172.18.0.4:8080/cache | jq
+```sh
+mkdir -p config
+cp -n root/opt/app/config.example.ini config/config.ini
+# Configure Zabbix, Kuma, and the deployment's CA before starting.
+docker compose up -d --build
+curl --fail http://127.0.0.1:8080/health
+docker compose exec -T -w /opt/app kuma-zabbix-bridge /opt/venv/bin/python daily-sync.py --preview
 ```
 
-<img width="845" height="322" alt="image" src="https://github.com/user-attachments/assets/9a098006-f8b0-46ab-a849-b69a8cc9b7ca" />
+The standalone Compose file publishes only to loopback. Place Kuma on a Docker network that can resolve the bridge at the configured `base_url`. The [Traefik example](kuma-zabbix-bridge-setup-with-kuma-and-traefik/docker-compose.yml) expects an existing `transit` network and a `compass-ip-whitelist@file` middleware configured for the deployment. Copy the same template to the example directory's `config/config.ini` for that stack.
 
+## HTTP interface
 
-## Preview Monitor Creation
-```bash
-# find token in config.ini
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma-preview?token=<removed>" | jq
+| Route | Behavior |
+| --- | --- |
+| `GET /health` | HTTP 200 for process liveness. |
+| `GET /cache` | Bearer-protected discovery cache metadata. |
+| `GET /services` | Bearer-protected filtered inventory, freshly fetched. |
+| `GET /debug/triggers` | Bearer-protected fresh trigger and filter diagnostics. Use `?failed_only=true` to show only unhealthy triggers. |
+| `GET /check/<hostname>/<service>` | HTTP 200 for a known healthy match, 404 for a missing discovery match, and 503 for a problem, unknown, disabled, disappeared or changed match, or upstream failure. |
+| `/sync-kuma-preview`, `POST /sync-kuma` | HTTP 410 with CLI migration guidance. |
+
+Send the configured `[kuma] sync_token` in the `Authorization: Bearer …` header for diagnostics. Keep all bridge endpoints on trusted network paths. The discovery cache defaults to 3,600 seconds. Checks reuse the trigger IDs from discovery and request current state on every poll, including recovery. Newly added or renamed triggers enter the check index on refresh or cache expiry.
+
+## Tests
+
+Python 3.9 or newer and the requirements in [requirements.txt](root/opt/app/requirements.txt) are needed. The Kuma Socket.IO workarounds target client 1.2.1 with Kuma 2. Tests use mocked services.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r root/opt/app/requirements.txt
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m compileall -q root/opt/app tests
+docker compose config --quiet
+docker compose -f kuma-zabbix-bridge-setup-with-kuma-and-traefik/docker-compose.yml config --quiet
 ```
 
-## Dry Run Monitor Creation
-```bash
-# find token in config.ini
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma?token=<removed>" | jq
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma?token=<removed>" | jq
+## Direct Zabbix diagnostics
+
+For an authorized diagnostic session, set `ZABBIX_URL`, `ZABBIX_CA_BUNDLE` and `ZABBIX_TOKEN` privately. `apiinfo.version` requires no bearer token. Other troubleshooting methods include `host.get`, `service.get`, `item.get` and `trigger.get`. For example:
+
+```sh
+curl --fail-with-body --silent --show-error --cacert "$ZABBIX_CA_BUNDLE" "$ZABBIX_URL" \
+  -H 'Content-Type: application/json-rpc' \
+  --data-raw '{"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}'
 ```
 
-## Create New Monitors
-```bash
-# find token in config.ini
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma?token=<removed>&apply=true" | jq
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma?token=<removed>&apply=true" | jq
-```
-
-## Create New Monitors and delete removed Zabbix Items
-```bash
-# find token in config.ini
-curl -s -X POST "http://172.18.0.4:8080/sync-kuma?token=<removed>&apply=true&delete_missing=true" | jq
-```
-
-## Debugging Triggers
-```bash
-# find token in config.ini
-curl -s http://172.18.0.4:8080/debug/triggers   | jq -r '.[] | select(.allowed==true) | .host' | sort -u
-```
-
-
-# Zabbix Debugging (without kuma-zabbix-bridge)
-## appinfo.version
-```bash
-echo "==========================="
-echo "apiinfo.version"
-echo "==========================="
-
-curl -s -X POST 'https://zabbix.example.com/api_jsonrpc.php'  -H 'Content-Type: application/json-rpc'  -d '{
-   "jsonrpc": "2.0",
-   "method": "apiinfo.version",
-   "params": {},
-   "id": 1
- }' | jq
-```
-
-## host.get
-```bash
-echo "==========================="
-echo "host.get"
-echo "==========================="
-
-curl -s \
-  -X POST \
-  -H "Content-Type: application/json-rpc" \
-  -H "Authorization: Bearer <removed>" -d '{
-    "jsonrpc": "2.0",
-    "method": "host.get",
-    "params": {
-      "output": ["host", "name", "status"]
-    },
-    "id": 1
-  }' \
-  https://zabbix.example.com/api_jsonrpc.php | jq
-```
-
-## service.get
-```bash
-echo "==========================="
-echo "service.get"
-echo "==========================="
-
-curl -s -X POST 'https://zabbix.example.com/api_jsonrpc.php'   -H 'Content-Type: application/json-rpc'   -H 'Authorization: Bearer <removed>'   -d '{
-    "jsonrpc": "2.0",
-    "method": "service.get",
-    "params": {
-      "output": ["name", "status"]
-    },
-    "id": 1
-  }' | jq
-```
-
-## item.get
-```bash
-echo "==========================="
-echo "item.get"
-echo "==========================="
-curl -s -X POST 'https://zabbix.example.com/api_jsonrpc.php'   -H 'Content-Type: application/json-rpc'   -H 'Authorization: Bearer <removed>'   -d '{
-    "jsonrpc": "2.0",
-    "method": "item.get",
-    "params": {
-      "output": ["name", "hostid", "status"]
-    },
-    "id": 1
-  }' | jq
-```
-
-## trigger.get
-```bash
-echo "==========================="
-echo "trigger.get"
-echo "==========================="
-curl -s -X POST -H "Content-Type: application/json-rpc" -H "Authorization: Bearer <removed>" -d '{
-    "jsonrpc": "2.0",
-    "method": "trigger.get",
-    "params": {
-      "output": [
-        "description",
-        "priority",
-        "value",
-        "lastchange"
-      ],
-      "selectHosts": ["host"],
-      "filter": {
-        "value": 1
-      },
-      "monitored": true,
-      "active": true
-    },
-    "id": 1
-  }' \
-  https://zabbix.example.com/api_jsonrpc.php | jq
-```
-
-
-
+Use the bridge's Bearer-protected debug route to inspect its trigger selection and whitelist decisions.

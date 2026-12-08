@@ -1,4 +1,4 @@
 flask
 requests
-uptime-kuma-api
+uptime-kuma-api==1.2.1
 pyyaml

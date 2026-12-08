@@ -1,0 +1,11 @@
+.git
+**/config.ini
+**/backups
+**/runtime
+**/data
+**/__pycache__
+**/*.pyc
+**/*.log
+**/kuma-status-pages.yml
+**/.env
+**/.env.*

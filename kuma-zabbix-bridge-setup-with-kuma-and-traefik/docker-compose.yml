@@ -11,10 +11,15 @@ services:
       - "traefik.http.routers.kuma-example.entrypoints=websecure"
       - "traefik.http.routers.kuma-example.rule=Host(`kuma.example.com`)"
       - "traefik.http.routers.kuma-example.service=kuma-example"
+      - "traefik.http.routers.kuma-example.priority=10"
+      - "traefik.http.routers.kuma-example.tls=true"
       # HTTP Routers KUMA DASHBOARD
       - "traefik.http.routers.kuma-example-priv.entrypoints=websecure"
-      - "traefik.http.routers.kuma-example-priv.rule=Host(`kuma.example.com`) && (PathPrefix(`/{path:(?s).*socket.io}`) || PathPrefix(`/dashboard`) || PathPrefix(`/api/status-page`) || PathPrefix(`/api/badge`))"
+      - "traefik.http.routers.kuma-example-priv.rule=Host(`kuma.example.com`) && PathRegexp(`(?i)^/(socket[.]io|dashboard|settings|api/(status-page|badge)|status/zabbix-infrastructure)`)"
       - "traefik.http.routers.kuma-example-priv.service=kuma-example"
+      - "traefik.http.routers.kuma-example-priv.priority=100"
+      - "traefik.http.routers.kuma-example-priv.tls=true"
+      - "traefik.http.routers.kuma-example-priv.middlewares=compass-ip-whitelist@file"
       # HTTP Services
       - "traefik.http.services.kuma-example.loadBalancer.server.port=3001"
     volumes:
@@ -76,13 +81,18 @@ services:
 
 
 
-  kuma-python-flask:
-    image: hackinglab/alpine-kuma-zabbix-bridge:latest
+  kuma-zabbix-bridge:
+    image: hackinglab/kuma-zabbix-bridge:latest
     environment:
     - AUTHOR=e1
     - HL_USER_USERNAME=hacker
     volumes:
-      - ./config/config.ini:/opt/app/config.ini
+      - type: bind
+        source: ./config/config.ini
+        target: /opt/app/config.ini
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       transit:
     restart: always

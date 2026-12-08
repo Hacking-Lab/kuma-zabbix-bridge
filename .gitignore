@@ -1,0 +1,16 @@
+config.ini
+.env
+.env.*
+*.log
+*.py[cod]
+__pycache__/
+.pytest_cache/
+.venv/
+backups/
+runtime/
+/root/opt/app/data/
+/data/
+**/uptime-kuma-data/*
+**/uptime-kuma-mariadb-data/*
+!**/.empty
+kuma-status-pages.yml
